@@ -86,6 +86,69 @@ async def list_runs(source_id: uuid.UUID | None = None, limit: int = Query(defau
     except SQLAlchemyError as exc: raise HTTPException(status_code=503, detail="Discovery history is temporarily unavailable") from exc
 
 
+@router.get("/discovery/overview")
+async def discovery_overview(db: AsyncSession = Depends(get_db), _user=Depends(require_active_user)):
+    """Return persisted discovery metrics for the candidate dashboard; never invent sample counts."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    closing_window = now + timedelta(days=14)
+    try:
+        async def count_jobs(*conditions):
+            return int((await db.execute(
+                select(func.count()).select_from(Job).where(*conditions)
+            )).scalar_one())
+
+        totals = {
+            "all": await count_jobs(),
+            "technology": await count_jobs(Job.category == "technology", Job.status == "open"),
+            "government": await count_jobs(Job.category == "government", Job.status == "open"),
+            "closing_soon": await count_jobs(
+                Job.status == "open",
+                Job.application_deadline.is_not(None),
+                Job.application_deadline >= now,
+                Job.application_deadline <= closing_window,
+            ),
+        }
+        source_total = int((await db.execute(
+            select(func.count()).select_from(JobSource)
+        )).scalar_one())
+        source_enabled = int((await db.execute(
+            select(func.count()).select_from(JobSource).where(JobSource.enabled.is_(True))
+        )).scalar_one())
+        source_failed = int((await db.execute(
+            select(func.count()).select_from(JobSource).where(
+                JobSource.enabled.is_(True), JobSource.last_error.is_not(None)
+            )
+        )).scalar_one())
+        recent_jobs = (await db.execute(
+            select(Job).options(selectinload(Job.government_details))
+            .where(Job.status == "open")
+            .order_by(Job.discovered_at.desc()).limit(8)
+        )).scalars().all()
+        recent_runs = (await db.execute(
+            select(DiscoveryRun).order_by(DiscoveryRun.started_at.desc()).limit(5)
+        )).scalars().all()
+        last_success = (await db.execute(
+            select(func.max(JobSource.last_successful_discovery))
+        )).scalar_one()
+        return {
+            "totals": totals,
+            "sources": {
+                "total": source_total,
+                "enabled": source_enabled,
+                "failed": source_failed,
+                "awaiting_configuration": max(source_total - source_enabled, 0),
+            },
+            "last_successful_discovery": last_success,
+            "recent_jobs": [JobDetailRead.model_validate(item).model_dump(mode="json") for item in recent_jobs],
+            "recent_runs": [DiscoveryRunRead.model_validate(item).model_dump(mode="json") for item in recent_runs],
+            "discovery_configured": source_enabled > 0,
+        }
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Discovery overview is temporarily unavailable") from exc
+
+
 @router.get("/{job_id}", response_model=JobDetailRead)
 async def get_job(job_id: uuid.UUID, db: AsyncSession = Depends(get_db), _user=Depends(require_active_user)):
     try:
