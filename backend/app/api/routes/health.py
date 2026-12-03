@@ -1,5 +1,5 @@
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Response, status
 from sqlalchemy import text
 from redis.asyncio import Redis
 
@@ -7,6 +7,38 @@ from app.core.config import settings
 from app.db.session import engine
 
 router = APIRouter(tags=["health"])
+
+
+@router.get("/health/live", include_in_schema=False)
+async def liveness():
+    """Process liveness for orchestrators; does not depend on external services."""
+    return {"status": "ok"}
+
+
+@router.get("/health/ready", include_in_schema=False)
+async def readiness(response: Response):
+    """Readiness includes required database and queue dependencies."""
+    checks = {"database": "unavailable", "redis": "unavailable"}
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        checks["database"] = "ok"
+    except Exception:
+        pass
+    client = None
+    try:
+        client = Redis.from_url(settings.REDIS_URL, decode_responses=True, socket_connect_timeout=2)
+        await client.ping()
+        checks["redis"] = "ok"
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            await client.aclose()
+    ready = all(value == "ok" for value in checks.values())
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {"status": "ok" if ready else "degraded", "checks": checks}
 
 
 @router.get("/health")

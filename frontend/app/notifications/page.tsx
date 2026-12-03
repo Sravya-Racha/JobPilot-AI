@@ -1,0 +1,23 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useAuth } from "../lib/auth";
+
+type Item = { id: string; notification_type: string; title: string; message: string; related_entity_type: string | null; related_entity_id: string | null; priority: string; read_at: string | null; created_at: string; delivery_statuses: Record<string, string> };
+type PageData = { items: Item[]; page: number; page_size: number; total: number };
+function target(item: Item) { if (item.related_entity_type === "job" && item.related_entity_id) return `/jobs/${item.related_entity_id}`; if (item.related_entity_type === "agent_workflow") return "/agents"; if (item.related_entity_type === "application") return `/applications?application=${item.related_entity_id ?? ""}`; return "/applications"; }
+
+export default function NotificationsPage() {
+  const { user, loading, authenticatedFetch } = useAuth(); const router = useRouter();
+  const [data, setData] = useState<PageData | null>(null); const [page, setPage] = useState(1); const [error, setError] = useState(""); const [busy, setBusy] = useState(true);
+  const load = useCallback(async () => { setBusy(true); const response = await authenticatedFetch(`/api/v1/notifications?page=${page}&page_size=20`); if (!response.ok) setError("Notification history could not be loaded."); else { setError(""); setData(await response.json() as PageData); } setBusy(false); }, [authenticatedFetch, page]);
+  useEffect(() => { if (!loading && !user) router.replace("/login"); }, [loading, user, router]);
+  useEffect(() => { if (user) void load(); }, [user, load]);
+  async function markRead(id: string) { const response = await authenticatedFetch(`/api/v1/notifications/${id}/read`, { method: "POST" }); if (!response.ok) setError("Notification could not be marked read."); else await load(); }
+  async function markAll() { const response = await authenticatedFetch("/api/v1/notifications/read-all", { method: "POST" }); if (!response.ok) setError("Notifications could not be marked read."); else await load(); }
+  if (loading || !user) return <main className="p-10 text-slate-400">Loading notifications…</main>;
+  return <main className="mx-auto min-h-screen max-w-4xl px-5 py-10"><Link href="/" className="text-sm text-cyan-300">← Dashboard</Link><div className="mt-4 flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-3xl font-semibold text-white">Notification history</h1><p className="mt-2 text-sm text-slate-400">{data?.total ?? 0} notifications</p></div><div className="flex gap-2"><button onClick={() => void markAll()} className="rounded border border-slate-700 px-3 py-2 text-xs text-slate-200">Mark all read</button><Link href="/notifications/preferences" className="rounded border border-slate-700 px-3 py-2 text-xs text-cyan-200">Preferences</Link></div></div>
+    {error && <p role="alert" className="mt-4 text-sm text-rose-300">{error}</p>}{busy ? <p className="mt-8 text-slate-400">Loading…</p> : <div className="mt-5 space-y-3">{data?.items.map((item) => <article key={item.id} className={`rounded-xl border border-slate-800 p-4 ${item.read_at ? "bg-slate-900" : "bg-cyan-950/40"}`}><div className="flex flex-wrap justify-between gap-3"><div><Link href={target(item)} className="font-medium text-white hover:text-cyan-200">{item.title}</Link><p className="mt-1 text-sm text-slate-300">{item.message}</p><p className="mt-2 text-xs text-slate-500">{item.notification_type.replaceAll("_", " ")} · {new Date(item.created_at).toLocaleString()} · {item.priority}</p><p className="mt-1 text-[10px] text-slate-500">{Object.entries(item.delivery_statuses).map(([channel, status]) => `${channel}: ${status}`).join(" · ")}</p></div>{!item.read_at && <button onClick={() => void markRead(item.id)} className="self-start rounded border border-slate-700 px-3 py-1.5 text-xs text-cyan-200">Mark read</button>}</div></article>)}{!data?.items.length && <p className="rounded-xl border border-slate-800 p-8 text-center text-sm text-slate-400">No notifications yet.</p>}</div>}
+    {data && data.total > data.page_size && <div className="mt-5 flex items-center justify-between text-sm text-slate-400"><span>Page {data.page} of {Math.ceil(data.total / data.page_size)}</span><div className="flex gap-2"><button disabled={page <= 1} onClick={() => setPage((v) => v - 1)} className="rounded border border-slate-700 px-3 py-2 disabled:opacity-40">Previous</button><button disabled={page * data.page_size >= data.total} onClick={() => setPage((v) => v + 1)} className="rounded border border-slate-700 px-3 py-2 disabled:opacity-40">Next</button></div></div>}</main>;
+}

@@ -1,0 +1,34 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useAuth } from "../lib/auth";
+
+type Profile = { id: string; full_name: string; degree: string | null; branch: string | null; university: string | null; graduation_year: number | null; cgpa: string | null; summary: string | null; location: string | null; skills: string[] | null; projects: string[] | null; internships: string[] | null; work_experience: string[] | null; certifications: string[] | null; preferred_job_types: string[] | null; preferred_locations: string[] | null; salary_expectation_min: number | null; salary_expectation_max: number | null; experience_years: number | null; date_of_birth: string | null; nationality: string | null; category: string | null; created_at: string; updated_at: string };
+type Form = Omit<Profile, "id" | "created_at" | "updated_at" | "projects" | "internships" | "work_experience" | "certifications">;
+const empty: Form = { full_name: "", degree: null, branch: null, university: null, graduation_year: null, cgpa: null, summary: null, location: null, skills: null, preferred_job_types: null, preferred_locations: null, salary_expectation_min: null, salary_expectation_max: null, experience_years: null, date_of_birth: null, nationality: null, category: null };
+const split = (value: string) => value.split(",").map((v) => v.trim()).filter(Boolean);
+
+export default function ProfilePage() {
+  const { user, loading, authenticatedFetch } = useAuth(); const router = useRouter();
+  const [form, setForm] = useState<Form>(empty); const [profile, setProfile] = useState<Profile | null>(null); const [busy, setBusy] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
+  useEffect(() => { if (!loading && !user) router.replace("/login"); }, [loading, user, router]);
+  useEffect(() => { if (!user) return; let active = true; authenticatedFetch("/api/v1/profiles").then(async (response) => { if (!response.ok) throw new Error("Could not load your profile"); return await response.json() as Profile[]; }).then((rows) => { if (!active || !rows[0]) return; const value = rows[0]; setProfile(value); setForm({ ...empty, ...value }); }).catch((e: unknown) => { if (active) setError(e instanceof Error ? e.message : "Could not load your profile"); }).finally(() => { if (active) setBusy(false); }); return () => { active = false; }; }, [authenticatedFetch, user]);
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }));
+  async function save(event: React.FormEvent) { event.preventDefault(); setBusy(true); setError(""); setNotice(""); const payload = { ...form }; try { const response = await authenticatedFetch(profile ? `/api/v1/profiles/${profile.id}` : "/api/v1/profiles", { method: profile ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); if (!response.ok) { const body = await response.json().catch(() => null) as { detail?: string } | null; throw new Error(body?.detail ?? "Profile could not be saved"); } const saved = await response.json() as Profile; setProfile(saved); setForm({ ...empty, ...saved }); setNotice("Candidate profile saved. Match recalculation has been queued."); } catch (e) { setError(e instanceof Error ? e.message : "Profile could not be saved"); } finally { setBusy(false); } }
+  if (loading || !user) return <main className="p-10 text-slate-400">Loading profile…</main>;
+  const input = "mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white";
+  return <main className="mx-auto min-h-screen max-w-4xl px-5 py-10"><Link href="/" className="text-sm text-cyan-300">← Dashboard</Link><h1 className="mt-5 text-3xl font-semibold text-white">Matching profile</h1><p className="mt-2 text-sm text-slate-400">Candidate-entered values take precedence over confirmed resume information. Unconfirmed extractions are never used as facts.</p>
+    <form onSubmit={(e) => void save(e)} className="mt-6 grid gap-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:grid-cols-2">
+      {error && <p role="alert" className="sm:col-span-2 text-sm text-rose-300">{error}</p>}{notice && <p role="status" className="sm:col-span-2 text-sm text-emerald-300">{notice}</p>}
+      {([["full_name", "Full name"], ["degree", "Degree"], ["branch", "Branch"], ["university", "University"], ["graduation_year", "Graduation year"], ["cgpa", "CGPA (0–10 scale)"], ["location", "Current location"], ["date_of_birth", "Date of birth"], ["nationality", "Nationality"], ["category", "Recruitment category (only if applicable)"], ["experience_years", "Confirmed experience in years"], ["salary_expectation_min", "Minimum salary expectation"], ["salary_expectation_max", "Maximum salary expectation"]] as const).map(([key, label]) => <label key={key} className="text-xs text-slate-400">{label}<input className={input} type={key === "date_of_birth" ? "date" : "text"} value={form[key] == null ? "" : String(form[key])} onChange={(e) => set(key, (key === "graduation_year" || key === "experience_years" || key.startsWith("salary_expectation_") ? e.target.value ? Number(e.target.value) : null : e.target.value || null) as Form[typeof key])}/></label>)}
+      <label className="text-xs text-slate-400">Confirmed skills, comma separated<input className={input} value={form.skills?.join(", ") ?? ""} onChange={(e) => set("skills", split(e.target.value))}/></label>
+      <label className="text-xs text-slate-400">Preferred job types<input className={input} value={form.preferred_job_types?.join(", ") ?? ""} onChange={(e) => set("preferred_job_types", split(e.target.value))}/></label>
+      <label className="text-xs text-slate-400 sm:col-span-2">Preferred locations<input className={input} value={form.preferred_locations?.join(", ") ?? ""} onChange={(e) => set("preferred_locations", split(e.target.value))}/></label>
+      <label className="text-xs text-slate-400 sm:col-span-2">Summary<textarea className={input} rows={4} value={form.summary ?? ""} onChange={(e) => set("summary", e.target.value || null)}/></label>
+      <p className="sm:col-span-2 text-xs leading-5 text-slate-500">Education, projects, internships, work history, and certificates from a resume are considered only after you confirm those fields on the Resume page. Category-based age relaxation is applied only when you provide a matching category and the official notice lists a relaxation.</p>
+      <div className="sm:col-span-2 flex flex-wrap gap-3"><button disabled={busy} className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{busy ? "Saving…" : "Save matching profile"}</button><Link href="/resumes" className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-200">Review resumes</Link></div>
+    </form>
+  </main>;
+}
